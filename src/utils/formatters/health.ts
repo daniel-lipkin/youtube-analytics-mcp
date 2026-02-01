@@ -37,36 +37,53 @@ export function parseChannelOverview(data: ParsedAnalytics): ChannelOverviewData
   }
 
   const metrics = data.columnHeaders?.map((header: ColumnHeader) => header.name) || [];
-  const totalRow = data.rows[0] || [];
-  
-  const result: ChannelOverviewData = {
-    totalViews: 0,
-    estimatedMinutesWatched: 0,
-    subscribersGained: 0,
-    averageViewDuration: 0
-  };
-  
-  metrics.forEach((metric: string, index: number) => {
-    const value = Number(totalRow[index] || 0);
-    
-    switch (metric) {
-      case 'views':
-        result.totalViews = value;
-        break;
-      case 'estimatedMinutesWatched':
-        result.estimatedMinutesWatched = value;
-        break;
-      case 'subscribersGained':
-        result.subscribersGained = value;
-        break;
-      case 'averageViewDuration':
-        result.averageViewDuration = value;
-        break;
-      case 'averageViewPercentage':
-        result.averageViewPercentage = value;
-        break;
-    }
+
+  // Find column indices for each metric
+  const viewsIndex = metrics.indexOf('views');
+  const minutesIndex = metrics.indexOf('estimatedMinutesWatched');
+  const subscribersIndex = metrics.indexOf('subscribersGained');
+  const durationIndex = metrics.indexOf('averageViewDuration');
+  const percentageIndex = metrics.indexOf('averageViewPercentage');
+
+  // Sum additive metrics across all rows (fix for multi-day date ranges)
+  let totalViews = 0;
+  let totalMinutes = 0;
+  let totalSubscribers = 0;
+  let weightedDurationSum = 0;
+  let weightedPercentageSum = 0;
+
+  data.rows.forEach((row: (string | number)[]) => {
+    const rowViews = viewsIndex >= 0 ? Number(row[viewsIndex] || 0) : 0;
+    const rowMinutes = minutesIndex >= 0 ? Number(row[minutesIndex] || 0) : 0;
+    const rowSubscribers = subscribersIndex >= 0 ? Number(row[subscribersIndex] || 0) : 0;
+    const rowDuration = durationIndex >= 0 ? Number(row[durationIndex] || 0) : 0;
+    const rowPercentage = percentageIndex >= 0 ? Number(row[percentageIndex] || 0) : 0;
+
+    totalViews += rowViews;
+    totalMinutes += rowMinutes;
+    totalSubscribers += rowSubscribers;
+
+    // Weight average metrics by views for proper aggregation.
+    // Note on averageViewPercentage: We use view-weighted averaging to combine
+    // daily values. This may differ slightly from YouTube's aggregate API
+    // (which doesn't expose its exact calculation method). View-weighting is
+    // mathematically sound - a day with more views should contribute more to
+    // the overall average. The alternative would be to query without the 'day'
+    // dimension, but that would require architectural changes to getChannelOverview.
+    weightedDurationSum += rowDuration * rowViews;
+    weightedPercentageSum += rowPercentage * rowViews;
   });
+
+  const result: ChannelOverviewData = {
+    totalViews,
+    estimatedMinutesWatched: totalMinutes,
+    subscribersGained: totalSubscribers,
+    averageViewDuration: totalViews > 0 ? weightedDurationSum / totalViews : 0
+  };
+
+  if (percentageIndex >= 0) {
+    result.averageViewPercentage = totalViews > 0 ? weightedPercentageSum / totalViews : 0;
+  }
 
   return result;
 }
